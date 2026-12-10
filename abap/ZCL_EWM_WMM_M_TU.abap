@@ -299,6 +299,29 @@ protected section.
     raising
       /SCWM/CX_SR_ERROR .
   methods ADD_SYMSG_TO_LOG .
+  methods IS_SPLIT_RELEVANT
+    importing
+      !TU type ref to /SCWM/CL_SR_BO_TU
+    returning
+      value(RESULT) type ABAP_BOOL .
+  methods CHECK_DIRECT_DLV_ASSIGNMENT
+    importing
+      !TU_KEY type ZEWM_S_SR_TU_NUM_EXT
+      !TU type ref to /SCWM/CL_SR_BO_TU
+    raising
+      ZCX_EWM_WMM .
+  methods CANCEL_LOADING_WHSE_TASKS
+    importing
+      !TU type ref to /SCWM/CL_SR_BO_TU
+      !LOG type ref to /SCWM/CL_LOG
+    raising
+      ZCX_EWM_WMM .
+  methods REMOVE_DIRECT_DLV_ASSIGNMENTS
+    importing
+      !TU_KEY type ZEWM_S_SR_TU_NUM_EXT
+      !TU type ref to /SCWM/CL_SR_BO_TU
+    raising
+      ZCX_EWM_WMM .
   PRIVATE SECTION.
 
 ENDCLASS.
@@ -1628,35 +1651,15 @@ CLASS ZCL_EWM_WMM_M_TU IMPLEMENTATION.
 *   .therefore the TU is locked for the split only after the cancellation
     result = me->read( tu_num = CORRESPONDING #( tu_key ) ) ##ENH_OK.
 
-*   GET External TU number once - the BO instance is not reliable after the cleanup
-    DATA(tu_num_ext) = result->get_num_ext( )-tu_num_ext.
-
-*   CHECK TU already departed from door -> nothing to do
-    IF me->tu_check->is_departed_from_door( tu = result ) = abap_true.
+*   CHECK TU already departed or not docked at a door -> nothing to do
+    IF me->is_split_relevant( tu = result ) = abap_false.
       RETURN.
     ENDIF.
 
-*   CHECK TU is docked at a door -> otherwise nothing to do
-    TRY.
-        me->tu_door->get_active_door( tu = result ).
-      CATCH zcx_ewm_sr.
-        RETURN.
-    ENDTRY.
-
 *   CHECK Direct delivery assignment exists (read only) - BEFORE the irreversible cancellation
-*   .no direct assignment -> nothing to split -> no cancellation either
-    TRY.
-        DATA(has_direct_dlv) = me->has_direct_dlv_assignment( tu_key = tu_key ).
-      CATCH /scwm/cx_sr_error.
-        MESSAGE e001(zewm_sr) WITH tu_key-tu_num INTO DATA(dlv_read_failed) ##NEEDED.
-        RAISE EXCEPTION TYPE zcx_ewm_wmm
-          USING MESSAGE.
-    ENDTRY.
-    IF has_direct_dlv = abap_false.
-      MESSAGE e017(zewm_warehouse_task) WITH tu_num_ext INTO DATA(no_direct_dlv) ##NEEDED.
-      RAISE EXCEPTION TYPE zcx_ewm_wmm
-        USING MESSAGE.
-    ENDIF.
+*   .no direct assignment -> nothing to split -> no cancellation either (E017)
+    me->check_direct_dlv_assignment( tu_key = tu_key
+                                     tu     = result ).
 
 *   PREPARE Application log (local -> saved and displayed as popup at the end or in ABORT)
     DATA(log) = me->log_handler->create_log( as_local = abap_true ).
@@ -1670,12 +1673,106 @@ CLASS ZCL_EWM_WMM_M_TU IMPLEMENTATION.
     DATA(lock_check) = me->read_and_lock( tu_num = CORRESPONDING #( tu_key ) ) ##ENH_OK.
     me->tu_action->unlock( tu = lock_check ).
 
+*   CANCEL All open loading Warehouse Tasks of this TU - all or nothing (own LUW with commit)
+    me->cancel_loading_whse_tasks( tu  = result
+                                   log = log ).
+
+*   REFRESH EWM buffers after the WT commit and READ the TU again - now WITH lock for the split
+    /scwm/cl_tm=>cleanup( iv_lgnum = me->whno ).
+    result = me->read_and_lock( tu_num = CORRESPONDING #( tu_key ) ) ##ENH_OK.
+
+*   GET External TU number before the split saves (used for the success message)
+    DATA(tu_num_ext) = result->get_num_ext( )-tu_num_ext.
+
+*   SPLIT Remove the direct delivery assignments, save and unlock the TU
+    me->remove_direct_dlv_assignments( tu_key = tu_key
+                                       tu     = result ).
+
+*   LOG Split done (same message as the monitor status message)
+*   .with cancellation message -> popup; without cancellation -> status message only
+    MESSAGE s057(zewm_wmm_methods) WITH tu_num_ext INTO DATA(split_done) ##NEEDED.
+    me->add_symsg_to_log( ).
+
+*   SAVE & DISPLAY Application log (cancellation + split)
+    me->save_and_display_log( ).
+
+  ENDMETHOD.
+
+
+* <SIGNATURE>---------------------------------------------------------------------------------------+
+* | Instance Protected Method ZCL_EWM_WMM_M_TU->IS_SPLIT_RELEVANT
+* +-------------------------------------------------------------------------------------------------+
+* | [--->] TU                             TYPE REF TO /SCWM/CL_SR_BO_TU
+* | [<-()] RESULT                         TYPE        ABAP_BOOL
+* +--------------------------------------------------------------------------------------</SIGNATURE>
+  METHOD is_split_relevant.
+
+    result = abap_false.
+
+*   CHECK TU already departed from door -> not relevant
+    IF me->tu_check->is_departed_from_door( tu = tu ) = abap_true.
+      RETURN.
+    ENDIF.
+
+*   CHECK TU is docked at a door (active door) -> otherwise not relevant
+    TRY.
+        me->tu_door->get_active_door( tu = tu ).
+      CATCH zcx_ewm_sr.
+        RETURN.
+    ENDTRY.
+
+    result = abap_true.
+
+  ENDMETHOD.
+
+
+* <SIGNATURE>---------------------------------------------------------------------------------------+
+* | Instance Protected Method ZCL_EWM_WMM_M_TU->CHECK_DIRECT_DLV_ASSIGNMENT
+* +-------------------------------------------------------------------------------------------------+
+* | [--->] TU_KEY                         TYPE        ZEWM_S_SR_TU_NUM_EXT
+* | [--->] TU                             TYPE REF TO /SCWM/CL_SR_BO_TU
+* | [!CX!] ZCX_EWM_WMM
+* +--------------------------------------------------------------------------------------</SIGNATURE>
+  METHOD check_direct_dlv_assignment.
+
+*   READ Direct delivery assignments of the TU (read only, no lock)
+    TRY.
+        DATA(has_direct_dlv) = me->has_direct_dlv_assignment( tu_key = tu_key ).
+      CATCH /scwm/cx_sr_error.
+        MESSAGE e001(zewm_sr) WITH tu_key-tu_num INTO DATA(dlv_read_failed) ##NEEDED.
+        RAISE EXCEPTION TYPE zcx_ewm_wmm
+          USING MESSAGE.
+    ENDTRY.
+
+*   CHECK No direct assignment -> nothing to split -> no cancellation either
+    IF has_direct_dlv = abap_false.
+      MESSAGE e017(zewm_warehouse_task) WITH tu->get_num_ext( )-tu_num_ext INTO DATA(no_direct_dlv) ##NEEDED.
+      RAISE EXCEPTION TYPE zcx_ewm_wmm
+        USING MESSAGE.
+    ENDIF.
+
+  ENDMETHOD.
+
+
+* <SIGNATURE>---------------------------------------------------------------------------------------+
+* | Instance Protected Method ZCL_EWM_WMM_M_TU->CANCEL_LOADING_WHSE_TASKS
+* +-------------------------------------------------------------------------------------------------+
+* | [--->] TU                             TYPE REF TO /SCWM/CL_SR_BO_TU
+* | [--->] LOG                            TYPE REF TO /SCWM/CL_LOG
+* | [!CX!] ZCX_EWM_WMM
+* +--------------------------------------------------------------------------------------</SIGNATURE>
+  METHOD cancel_loading_whse_tasks.
+
+*   GET External TU number now - the cancellation commits and resets the EWM buffers (incl. the BO instance)
+    DATA(tu_num_ext) = tu->get_num_ext( )-tu_num_ext.
+
 *   CANCEL All open loading Warehouse Tasks of this TU - all or nothing
 *   .if one WT fails, no WT is cancelled and the split is aborted
 *   .ABORT = rollback + cleanup + exception into log + log popup + raise ZCX_EWM_WMM
+*   .no open loading WT -> nothing cancelled (result 0), the split continues
     DATA(tu_loading) = zcl_ewm_tu_load=>get_instance( whno = me->whno ).
     TRY.
-        DATA(cancelled_count) = tu_loading->cancel_open_whse_tasks( transportation_unit = result
+        DATA(cancelled_count) = tu_loading->cancel_open_whse_tasks( transportation_unit = tu
                                                                     log                 = log
                                                                     commit_work         = abap_true ).
       CATCH zcx_ewm_sr INTO DATA(cancellation_failed).
@@ -1688,9 +1785,17 @@ CLASS ZCL_EWM_WMM_M_TU IMPLEMENTATION.
       me->add_symsg_to_log( ).
     ENDIF.
 
-*   REFRESH EWM buffers after the WT commit and READ the TU again - now WITH lock for the split
-    /scwm/cl_tm=>cleanup( iv_lgnum = me->whno ).
-    result = me->read_and_lock( tu_num = CORRESPONDING #( tu_key ) ) ##ENH_OK.
+  ENDMETHOD.
+
+
+* <SIGNATURE>---------------------------------------------------------------------------------------+
+* | Instance Protected Method ZCL_EWM_WMM_M_TU->REMOVE_DIRECT_DLV_ASSIGNMENTS
+* +-------------------------------------------------------------------------------------------------+
+* | [--->] TU_KEY                         TYPE        ZEWM_S_SR_TU_NUM_EXT
+* | [--->] TU                             TYPE REF TO /SCWM/CL_SR_BO_TU
+* | [!CX!] ZCX_EWM_WMM
+* +--------------------------------------------------------------------------------------</SIGNATURE>
+  METHOD remove_direct_dlv_assignments.
 
 *   READ Direct delivery assignments again - now under lock (data may have changed meanwhile)
     TRY.
@@ -1700,15 +1805,15 @@ CLASS ZCL_EWM_WMM_M_TU IMPLEMENTATION.
         bo_tu->get_tu_dlv( IMPORTING et_bo_tu_dlv = DATA(tu_deliveries) ).
 
       CATCH /scwm/cx_sr_error.
-        me->tu_action->unlock( tu = result ).
-        MESSAGE e001(zewm_sr) WITH tu_key-tu_num INTO dlv_read_failed.
+        me->tu_action->unlock( tu = tu ).
+        MESSAGE e001(zewm_sr) WITH tu_key-tu_num INTO DATA(dlv_read_failed) ##NEEDED.
         me->abort( use_symsg = abap_true ).
     ENDTRY.
 
 *   CHECK Direct assignment removed meanwhile -> split not possible (cancellation already posted)
     IF NOT line_exists( tu_deliveries[ doccat = wmegc_doccat_pdo ] ).
-      me->tu_action->unlock( tu = result ).
-      MESSAGE e017(zewm_warehouse_task) WITH tu_num_ext INTO no_direct_dlv.
+      me->tu_action->unlock( tu = tu ).
+      MESSAGE e017(zewm_warehouse_task) WITH tu->get_num_ext( )-tu_num_ext INTO DATA(no_direct_dlv) ##NEEDED.
       me->abort( use_symsg = abap_true ).
     ENDIF.
 
@@ -1718,11 +1823,11 @@ CLASS ZCL_EWM_WMM_M_TU IMPLEMENTATION.
     LOOP AT tu_deliveries REFERENCE INTO DATA(tu_delivery)
          WHERE doccat = wmegc_doccat_pdo.
       TRY.
-          me->tu_action->remove_dlv_from_to( tu       = result
+          me->tu_action->remove_dlv_from_to( tu       = tu
                                              delivery = tu_delivery->docid
                                              doccat   = wmegc_doccat_pdo ).
         CATCH zcx_ewm_sr INTO DATA(remove_error).
-          me->tu_action->unlock( tu = result ).
+          me->tu_action->unlock( tu = tu ).
           me->abort( exception = remove_error ).
       ENDTRY.
     ENDLOOP.
@@ -1731,19 +1836,12 @@ CLASS ZCL_EWM_WMM_M_TU IMPLEMENTATION.
     TRY.
         me->tu_action->save( commit = abap_true ).
       CATCH zcx_ewm_sr INTO DATA(save_error).
-        me->tu_action->unlock( tu = result ).
+        me->tu_action->unlock( tu = tu ).
         me->abort( exception = save_error ).
     ENDTRY.
 
-    me->tu_action->unlock( tu = result ).
-
-*   LOG Split done (same message as the monitor status message)
-*   .with cancellation message -> popup; without cancellation -> status message only
-    MESSAGE s057(zewm_wmm_methods) WITH tu_num_ext INTO DATA(split_done) ##NEEDED.
-    me->add_symsg_to_log( ).
-
-*   SAVE & DISPLAY Application log (cancellation + split)
-    me->save_and_display_log( ).
+*   UNLOCK Transportation Unit
+    me->tu_action->unlock( tu = tu ).
 
   ENDMETHOD.
 

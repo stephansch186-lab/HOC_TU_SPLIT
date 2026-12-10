@@ -34,8 +34,8 @@ Geänderte Stellen sind in der Implementierung mit `CHANGED` kommentiert, wo nur
 | 4 | `ZCL_EWM_TU_LOAD` | `CANCEL_OPEN_WHSE_TASKS` | **neu**, public, Signatur wie `CONFIRM_OPEN_WHSE_TASKS` |
 | 5 | `ZCL_EWM_TU_LOAD` | `GET_ACTIVE_WHSE_TASKS` | **geändert**: wirft bei leerem Ergebnis keine Exception mehr |
 | 6 | `ZCL_EWM_TU_LOAD` | `CONFIRM_OPEN_WHSE_TASKS` | **geändert**: die Leer-Prüfung mit e017(zewm_sr) steht jetzt hier (1:1 verschoben, LOAD verhält sich wie bisher) |
-| 7 | `ZCL_EWM_WMM_M_TU` | `HAS_DIRECT_DLV_ASSIGNMENT`, `ADD_SYMSG_TO_LOG` | **neu**, protected |
-| 8 | `ZCL_EWM_WMM_M_TU` | `SPLIT_BY_LOADED_HUS` | **ersetzt** |
+| 7 | `ZCL_EWM_WMM_M_TU` | `HAS_DIRECT_DLV_ASSIGNMENT`, `ADD_SYMSG_TO_LOG`, `IS_SPLIT_RELEVANT`, `CHECK_DIRECT_DLV_ASSIGNMENT`, `CANCEL_LOADING_WHSE_TASKS`, `REMOVE_DIRECT_DLV_ASSIGNMENTS` | **neu**, protected |
+| 8 | `ZCL_EWM_WMM_M_TU` | `SPLIT_BY_LOADED_HUS` | **ersetzt** (auf Hilfsmethoden aufgeteilt, siehe Code Pal unten) |
 | 9 | `ZCL_EWM_WMM_M_TU` | `ABORT` | **eine Zeile** geändert (`add_exception`) |
 | 10 | FuBa `Z_EWM_WMM_M_SPLIT` | – | s056 → **s057**, veralteten Kommentar entfernt |
 
@@ -54,15 +54,21 @@ Bereits vorhanden und unverändert genutzt: `zewm_sr` 001 und 017, `zewm_wmm_met
 
 ### Ablauf `SPLIT_BY_LOADED_HUS`
 
-1. TE **ohne** Sperre lesen; abgefahren oder kein aktives Tor → nichts tun
-2. direkte Auslieferungszuordnung prüfen (nur lesen); keine → E017, kein Storno
+1. TE **ohne** Sperre lesen; abgefahren oder kein aktives Tor → nichts tun (`IS_SPLIT_RELEVANT`)
+2. direkte Auslieferungszuordnung prüfen (nur lesen); keine → E017, kein Storno (`CHECK_DIRECT_DLV_ASSIGNMENT`)
 3. Log anlegen
 4. Sperrprüfung: sperren und sofort wieder entsperren; gesperrt → Abbruch, nichts storniert
-5. Storno (eigene LUW, Commit); Fehler → `ABORT` (Rollback, Pop-up, `ZCX_EWM_WMM`); keine offenen Lade-Lageraufgaben → nichts storniert, weiter
-6. S016 ins Log (nur wenn storniert wurde)
-7. Puffer leeren, TE **mit** Sperre neu lesen, Zuordnungen neu lesen; keine mehr → E017 über `ABORT`
-8. Zuordnung je Auslieferung lösen, sichern, entsperren
-9. S057 ins Log, `save_and_display_log`
+5. Storno (eigene LUW, Commit); Fehler → `ABORT` (Rollback, Pop-up, `ZCX_EWM_WMM`); keine offenen Lade-Lageraufgaben → nichts storniert, weiter; S016 ins Log, wenn storniert wurde (`CANCEL_LOADING_WHSE_TASKS`)
+6. Puffer leeren, TE **mit** Sperre neu lesen
+7. Zuordnungen neu lesen; keine mehr → E017 über `ABORT`; Zuordnung je Auslieferung lösen, sichern, entsperren (`REMOVE_DIRECT_DLV_ASSIGNMENTS`)
+8. S057 ins Log, `save_and_display_log`
+
+### Code Pal
+
+`SPLIT_BY_LOADED_HUS` war in einem Stück zu groß für die Prüfungen *Number of executable statements* (< 40) und
+*Cyclomatic complexity* (< 12). Deshalb ist der Ablauf auf die Hilfsmethoden oben verteilt; das Verhalten ist unverändert.
+Alle neuen und geänderten Methoden bleiben unter beiden Grenzen, auch wenn man jede Anweisung inkl. `ENDIF`/`ENDTRY` zählt
+(größte: `CANCEL_WAREHOUSE_TASKS` mit 29 Anweisungen).
 
 ## Vor dem Aktivieren prüfen
 
@@ -74,7 +80,7 @@ Bereits vorhanden und unverändert genutzt: `zewm_sr` 001 und 017, `zewm_wmm_met
 
 | Fall | Erwartung |
 |---|---|
-| TE schon abgefahren / kein aktives Tor | nichts passiert, Statusmeldung s057 (war schon vorher so) |
+| TE schon abgefahren / kein aktives Tor | nichts passiert (wie bisher), Statusmeldung s057 (bisher s056, siehe Änderung 10) |
 | keine direkt zugeordnete Auslieferung | nichts storniert, kein Split, E017 in der Statusleiste |
 | TE woanders gesperrt | nichts storniert, Pop-up, Fehler |
 | Tor zwischen Prüfung und Storno weggefallen (nur bei Parallelbearbeitung) | nichts storniert, Pop-up, E015 |
