@@ -1,3 +1,54 @@
+*" ZCL_EWM_WMM_M_TU - Delta: nur neue/geaenderte Teile, alles andere bleibt unveraendert
+*"
+*" NEU       PROTECTED SECTION  HAS_DIRECT_DLV_ASSIGNMENT, ADD_SYMSG_TO_LOG
+*" NEU       Implementierung    HAS_DIRECT_DLV_ASSIGNMENT, ADD_SYMSG_TO_LOG
+*" ERSETZEN  Implementierung    SPLIT_BY_LOADED_HUS komplett
+*" AENDERN   Implementierung    ABORT - nur die Zeile mit ADD_EXCEPTION
+
+CLASS zcl_ewm_wmm_m_tu DEFINITION.
+
+  PROTECTED SECTION.
+
+    METHODS has_direct_dlv_assignment
+      IMPORTING
+        !tu_key       TYPE zewm_s_sr_tu_num_ext
+      RETURNING
+        VALUE(result) TYPE abap_bool
+      RAISING
+        /scwm/cx_sr_error .
+    METHODS add_symsg_to_log .
+
+ENDCLASS.
+
+
+CLASS zcl_ewm_wmm_m_tu IMPLEMENTATION.
+
+  METHOD has_direct_dlv_assignment.
+
+*   READ All delivery assignments of the TU (read only, no lock)
+    DATA(bo_tu) = /scwm/cl_sr_bom=>get_instance( )->get_bo_tu_by_key( is_tu_sr_act_num = CORRESPONDING #( tu_key ) ).
+    bo_tu->get_tu_dlv( IMPORTING et_bo_tu_dlv = DATA(tu_deliveries) ).
+
+*   CHECK At least one direct assignment of an outbound delivery order
+    result = xsdbool( line_exists( tu_deliveries[ doccat = wmegc_doccat_pdo ] ) ).
+
+  ENDMETHOD.
+
+
+  METHOD add_symsg_to_log.
+
+*   TRANSFER Current system message (sy-msg*) into the active application log
+    me->log_handler->add_messages( messages = VALUE #( ( type       = sy-msgty
+                                                         id         = sy-msgid
+                                                         number     = sy-msgno
+                                                         message_v1 = sy-msgv1
+                                                         message_v2 = sy-msgv2
+                                                         message_v3 = sy-msgv3
+                                                         message_v4 = sy-msgv4 ) ) ).
+
+  ENDMETHOD.
+
+
   METHOD split_by_loaded_hus.
 
 *   CLEANUP EWM buffers
@@ -128,3 +179,53 @@
     me->save_and_display_log( ).
 
   ENDMETHOD.
+
+
+  METHOD abort.
+
+    IF ( use_symsg = abap_true ).
+      TRY.
+          RAISE EXCEPTION TYPE zcx_ewm_wmm
+            USING MESSAGE.
+        CATCH zcx_ewm_wmm INTO DATA(action_failed) ##NO_HANDLER.
+      ENDTRY.
+    ENDIF.
+
+    ROLLBACK WORK.
+
+    /scwm/cl_tm=>cleanup( iv_lgnum = me->whno ).
+
+*   ADD Exception to log - with USE_SYMSG the exception created from sy-msg (ACTION_FAILED)
+*   .CHANGED: before, the (initial) parameter EXCEPTION was passed in the USE_SYMSG case
+    me->log_handler->add_exception( exception = COND #( WHEN action_failed IS BOUND THEN action_failed
+                                                        ELSE exception ) ).
+    me->save_and_display_log( commit_work = abap_true ).
+
+    IF ( action_failed IS BOUND ).
+      RAISE EXCEPTION action_failed.
+    ELSEIF ( exception IS BOUND ).
+      RAISE EXCEPTION TYPE zcx_ewm_wmm
+        EXPORTING
+          previous = exception.
+    ELSEIF ( sr_error IS BOUND AND sr_error->if_t100_message~t100key = sr_error->if_t100_message~default_textid ).
+      IF ( sr_error->mo_log IS BOUND ).
+        DATA(sr_severty) = sr_error->mo_log->get_severity( ).
+        DATA(sr_protocols) = sr_error->mo_log->get_prot( ).
+        READ TABLE sr_protocols REFERENCE INTO DATA(sr_protocol) WITH KEY type = sr_severty.
+        IF ( sy-subrc <> 0 ).
+          RAISE EXCEPTION TYPE zcx_ewm_wmm
+            USING MESSAGE
+            EXPORTING
+              previous = sr_error.
+        ELSE.
+          MESSAGE ID sr_protocol->id TYPE sr_protocol->type NUMBER sr_protocol->number
+            WITH sr_protocol->message_v1 sr_protocol->message_v2 sr_protocol->message_v3 sr_protocol->message_v4 INTO DATA(sr_protocol_error) ##NEEDED.
+          RAISE EXCEPTION TYPE zcx_ewm_wmm
+            USING MESSAGE.
+        ENDIF.
+      ENDIF.
+    ENDIF.
+
+  ENDMETHOD.
+
+ENDCLASS.

@@ -1,3 +1,27 @@
+*" ZCL_EWM_WT_CONFIRMATION - Delta: nur neue/geaenderte Teile, alles andere bleibt unveraendert
+*"
+*" NEU  PUBLIC SECTION  CANCEL_WAREHOUSE_TASKS (z. B. unter CONFIRM_TRANSPORTATION_UNIT)
+*" NEU  Implementierung CANCEL_WAREHOUSE_TASKS
+
+CLASS zcl_ewm_wt_confirmation DEFINITION.
+
+  PUBLIC SECTION.
+
+    METHODS cancel_warehouse_tasks
+      IMPORTING
+        !warehouse_tasks TYPE /scwm/tt_ordim_o_int
+        !commit_work     TYPE zewm_commit_work DEFAULT abap_false
+        !log             TYPE REF TO /scwm/cl_log OPTIONAL
+      RETURNING
+        VALUE(result)    TYPE i
+      RAISING
+        zcx_ewm_warehouse_task.
+
+ENDCLASS.
+
+
+CLASS zcl_ewm_wt_confirmation IMPLEMENTATION.
+
   METHOD cancel_warehouse_tasks.
 
 *   Data definitions
@@ -73,3 +97,5 @@
     result = total.
 
   ENDMETHOD.
+
+ENDCLASS.

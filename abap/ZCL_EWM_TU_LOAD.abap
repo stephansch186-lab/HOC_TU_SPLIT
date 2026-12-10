@@ -1,3 +1,11 @@
+*" ZCL_EWM_TU_LOAD - Delta: nur neue/geaenderte Teile, alles andere bleibt unveraendert
+*"
+*" Definition CANCEL_OPEN_WHSE_TASKS bleibt (Kopie von CONFIRM_OPEN_WHSE_TASKS:
+*" TRANSPORTATION_UNIT, LOG, COMMIT_WORK, RETURNING RESULT, RAISING ZCX_EWM_SR)
+*" ERSETZEN  Implementierung CANCEL_OPEN_WHSE_TASKS komplett
+
+CLASS zcl_ewm_tu_load IMPLEMENTATION.
+
   METHOD cancel_open_whse_tasks.
 
 *   PREPARE Application log
@@ -40,3 +48,5 @@
                            commit_work         = commit_work ).
 
   ENDMETHOD.
+
+ENDCLASS.

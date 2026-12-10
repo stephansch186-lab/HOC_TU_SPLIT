@@ -8,17 +8,20 @@ Scheitert eine, wird nichts storniert und der Split abgebrochen (Pop-up mit Log)
 
 Der Code ist **nicht** im System aktiviert und nicht getestet.
 
+Je Klasse gibt es eine Datei mit Definition und Implementierung. Die Dateien enthalten nur die neuen bzw. geänderten Teile
+(Delta), der Kopf jeder Datei sagt, was neu ist, was ersetzt und was geändert wird. Alles andere in der Klasse bleibt.
+
 ## Was du gegenüber deinem Systemstand ändern musst (in dieser Reihenfolge aktivieren)
 
 | # | Objekt | Aktion | Datei |
 |---|---|---|---|
 | 1 | SE91 `ZEWM_WAREHOUSE_TASK` | Nachrichten **014–017** anlegen (013 nicht mehr nötig) | `../ZEWM_WAREHOUSE_TASK_Nachrichten_014-017.xlsx` |
-| 2 | `ZCL_EWM_WT_CONFIRMATION` | **neue** Public-Methode `CANCEL_WAREHOUSE_TASKS` (Definition + Implementierung) | `01_ZCL_EWM_WT_CONFIRMATION/` |
-| 3 | `ZCL_EWM_TU_LOAD` | Implementierung `CANCEL_OPEN_WHSE_TASKS` **komplett ersetzen** | `02_ZCL_EWM_TU_LOAD/` |
-| 4a | `ZCL_EWM_WMM_M_TU` | **neue** Protected-Methoden `HAS_DIRECT_DLV_ASSIGNMENT`, `ADD_SYMSG_TO_LOG` | `03_ZCL_EWM_WMM_M_TU/new_protected_methods.definition.abap`, `has_direct_dlv_assignment.implementation.abap`, `add_symsg_to_log.implementation.abap` |
-| 4b | `ZCL_EWM_WMM_M_TU` | Implementierung `SPLIT_BY_LOADED_HUS` **komplett ersetzen** | `03_ZCL_EWM_WMM_M_TU/split_by_loaded_hus.implementation.abap` |
-| 4c | `ZCL_EWM_WMM_M_TU` | Implementierung `ABORT`: **eine Zeile** ändern (`add_exception`) | `03_ZCL_EWM_WMM_M_TU/abort.implementation.abap` |
-| 5 | FuBa `Z_EWM_WMM_M_SPLIT` | s056 → **s057**, veralteten Kommentar entfernen | `04_Z_EWM_WMM_M_SPLIT/z_ewm_wmm_m_split.abap` |
+| 2 | `ZCL_EWM_WT_CONFIRMATION` | **neue** Public-Methode `CANCEL_WAREHOUSE_TASKS` (Definition + Implementierung) | `ZCL_EWM_WT_CONFIRMATION.abap` |
+| 3 | `ZCL_EWM_TU_LOAD` | Implementierung `CANCEL_OPEN_WHSE_TASKS` **komplett ersetzen** | `ZCL_EWM_TU_LOAD.abap` |
+| 4a | `ZCL_EWM_WMM_M_TU` | **neue** Protected-Methoden `HAS_DIRECT_DLV_ASSIGNMENT`, `ADD_SYMSG_TO_LOG` | `ZCL_EWM_WMM_M_TU.abap` |
+| 4b | `ZCL_EWM_WMM_M_TU` | Implementierung `SPLIT_BY_LOADED_HUS` **komplett ersetzen** | `ZCL_EWM_WMM_M_TU.abap` |
+| 4c | `ZCL_EWM_WMM_M_TU` | Implementierung `ABORT`: **eine Zeile** ändern (`add_exception`) | `ZCL_EWM_WMM_M_TU.abap` |
+| 5 | FuBa `Z_EWM_WMM_M_SPLIT` | s056 → **s057**, veralteten Kommentar entfernen | `Z_EWM_WMM_M_SPLIT.abap` |
 
 ### Zu 1: Nachrichten `ZEWM_WAREHOUSE_TASK`
 
